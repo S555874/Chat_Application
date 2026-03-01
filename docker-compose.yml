@@ -1,0 +1,87 @@
+# =============================================
+# ChatterBox — Docker Compose
+# =============================================
+# Usage:
+#   docker-compose up -d           (start all services)
+#   docker-compose down            (stop all services)
+#   docker-compose logs -f         (follow logs)
+# =============================================
+
+version: '3.8'
+
+services:
+  # ─── MongoDB ────────────────────────────────
+  mongo:
+    image: mongo:7
+    container_name: chatterbox-mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-admin}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-changeme}
+      MONGO_INITDB_DATABASE: chatterbox
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - chatterbox-network
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongosh --quiet
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # ─── Backend API ────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: chatterbox-backend
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    environment:
+      NODE_ENV: production
+      PORT: 5000
+      MONGODB_URI: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-changeme}@mongo:27017/chatterbox?authSource=admin
+      JWT_SECRET: ${JWT_SECRET:-your_jwt_secret_change_in_production}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-your_refresh_secret_change_in_production}
+      JWT_EXPIRES_IN: 15m
+      JWT_REFRESH_EXPIRES_IN: 7d
+      CLIENT_URL: ${CLIENT_URL:-http://localhost}
+      COOKIE_SECRET: ${COOKIE_SECRET:-your_cookie_secret}
+      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
+      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
+      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - chatterbox-network
+
+  # ─── Frontend (Nginx) ──────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        REACT_APP_API_URL: /api
+        REACT_APP_SOCKET_URL: ""
+        REACT_APP_APP_NAME: ChatterBox
+    container_name: chatterbox-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    networks:
+      - chatterbox-network
+
+volumes:
+  mongo_data:
+    driver: local
+
+networks:
+  chatterbox-network:
+    driver: bridge
